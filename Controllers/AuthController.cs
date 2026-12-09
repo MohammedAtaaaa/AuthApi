@@ -1,12 +1,9 @@
-using System.IdentityModel.Tokens.Jwt;
-using System.Security.Claims;
-using System.Text;
 using AuthApi.Data;
 using AuthApi.Models;
+using AuthApi.Services;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.IdentityModel.Tokens;
 
 namespace AuthApi.Controllers;
 
@@ -15,17 +12,18 @@ namespace AuthApi.Controllers;
 public class AuthController : ControllerBase
 {
     private readonly AppDbContext _db;
-    private readonly IConfiguration _config;
     private readonly PasswordHasher<User> _hasher = new();
+    private readonly TokenService _tokens;
 
-    public AuthController(AppDbContext db, IConfiguration config)
+    public AuthController(AppDbContext db, TokenService tokens)
     {
         _db = db;
-        _config = config;
+        _tokens = tokens;
     }
 
     public record RegisterRequest(string Email, string Password);
     public record LoginRequest(string Email, string Password);
+    public record RefreshRequest(string RefreshToken);
 
     [HttpPost("register")]
     public async Task<IActionResult> Register(RegisterRequest request)
@@ -63,30 +61,53 @@ public class AuthController : ControllerBase
         if (check == PasswordVerificationResult.Failed)
             return Unauthorized("Invalid email or password");
 
-        return Ok(new { token = CreateToken(user) });
+        var refresh = _tokens.BuildRefreshToken(user.Id);
+        _db.RefreshTokens.Add(refresh);
+        await _db.SaveChangesAsync();
+
+        return Ok(new
+        {
+            accessToken = _tokens.CreateAccessToken(user),
+            refreshToken = refresh.Token
+        });
     }
 
-    private string CreateToken(User user)
+    [HttpPost("refresh")]
+    public async Task<IActionResult> Refresh(RefreshRequest request)
     {
-        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_config["Jwt:Key"]!));
-        var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+        var stored = await _db.RefreshTokens
+            .Include(r => r.User)
+            .FirstOrDefaultAsync(r => r.Token == request.RefreshToken);
 
-        var claims = new[]
+        if (stored is null || !stored.IsActive)
+            return Unauthorized("Invalid refresh token");
+
+        // rotation: the old one dies the moment it is used
+        stored.RevokedAt = DateTime.UtcNow;
+
+        var fresh = _tokens.BuildRefreshToken(stored.UserId);
+        _db.RefreshTokens.Add(fresh);
+        await _db.SaveChangesAsync();
+
+        return Ok(new
         {
-            new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
-            new Claim(ClaimTypes.Email, user.Email),
-            new Claim(ClaimTypes.Role, user.Role)
-        };
+            accessToken = _tokens.CreateAccessToken(stored.User),
+            refreshToken = fresh.Token
+        });
+    }
 
-        var minutes = double.Parse(_config["Jwt:ExpiryMinutes"] ?? "15");
+    [HttpPost("logout")]
+    public async Task<IActionResult> Logout(RefreshRequest request)
+    {
+        var stored = await _db.RefreshTokens
+            .FirstOrDefaultAsync(r => r.Token == request.RefreshToken);
 
-        var token = new JwtSecurityToken(
-            issuer: _config["Jwt:Issuer"],
-            audience: _config["Jwt:Audience"],
-            claims: claims,
-            expires: DateTime.UtcNow.AddMinutes(minutes),
-            signingCredentials: creds);
+        if (stored is not null && stored.RevokedAt is null)
+        {
+            stored.RevokedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync();
+        }
 
-        return new JwtSecurityTokenHandler().WriteToken(token);
+        return NoContent();
     }
 }
