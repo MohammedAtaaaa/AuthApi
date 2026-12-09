@@ -1,4 +1,4 @@
-[12/9/26 4:41 PM] Instinct: # AuthApi
+# AuthApi
 
 A small auth API in ASP.NET Core. Users register, log in with an email and password, and get a JWT they can use on protected endpoints. Access tokens are short-lived and get replaced using a refresh token that rotates on every use, and some endpoints need the Admin role.
 
@@ -63,7 +63,7 @@ When you change the model, add a migration and restart:
 dotnet ef migrations add SomethingDescriptive
 dotnet ef database update
 ```
-[12/9/26 4:41 PM] Instinct: ## Endpoints
+## Endpoints
 
 | Method | Route | Auth | Body | Returns |
 | --- | --- | --- | --- | --- |
@@ -117,7 +117,7 @@ REFRESH=$(curl -s -X POST http://localhost:5251/auth/login \
   -d '{"email":"test@test.com","password":"Passw0rd!"}' \
   | python3 -c "import sys,json;print(json.load(sys.stdin)['refreshToken'])")
 ```
-[12/9/26 4:41 PM] Instinct: **Refresh**
+**Refresh**
 
 Keep the token you have now, send it, and read the new pair out of the response:
 
@@ -199,7 +199,7 @@ Then log in again and repeat the call. The old token still says `User`, because 
 HTTP/1.1 200 OK
 [{"id":1,"email":"test@test.com","role":"Admin","createdAt":"2026-12-09T14:01:35.1234567Z"}]
 ```
-[12/9/26 4:41 PM] Instinct: ## Security notes
+## Security notes
 
 ### The login error is the same for a wrong email and a wrong password
 
